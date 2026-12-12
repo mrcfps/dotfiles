@@ -393,9 +393,15 @@ def main():
     STATE.mkdir(parents=True, exist_ok=True)
     if not safe(STATE):
         raise RuntimeError("Unsafe log directory")
+    if args.command == "status":
+        schedule(args)
+        return
     with (STATE / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.command in {"enable", "disable", "status"}:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Another cachecare operation is running") from error
+        if args.command in {"enable", "disable"}:
             schedule(args)
         else:
             clean(args)
