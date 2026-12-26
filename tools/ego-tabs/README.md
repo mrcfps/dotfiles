@@ -11,10 +11,13 @@ target, both URLs still match, and neither tab has a pending navigation.
 An interrupted switch can leave two tabs open. The final check and tab
 removal are separate browser operations.
 
-Background opens, ordinary navigation in existing tabs, form submissions,
-redirects and history traversals are skipped. A tab that loses selection
-before navigation or outlives the service worker's in-memory tracking is
-also left alone. The extension uses tabs and webNavigation to inspect tab
+Ego reports external links from macOS apps as `start_page`. These opens
+use the final committed URL, including after an HTTP redirect. Other
+server redirects, client redirects, background opens, navigation in
+existing tabs, form submissions and history traversals are skipped.
+Tabs are also left alone if they lose selection before navigation or
+outlive the service worker's in-memory tracking.
+The extension uses tabs and webNavigation to inspect tab
 state and navigation events. It stores no browsing history and sends no
 network requests.
 
@@ -43,3 +46,7 @@ For a browser check, open two distinct pages A and B in a normal window.
 Open A again in a new foreground tab. The original A should be selected
 and two tabs should remain. Change the URL fragment and repeat. This time
 the new tab should stay open.
+
+To check external opens on macOS, switch back to B and run
+`open -a "ego lite" "https://example.org/"` with A's URL in place of
+the example. Check that Ego selected the original A and removed the new tab.

@@ -137,3 +137,38 @@ test('does not deduplicate redirect destinations or history traversals', async (
     assert.deepEqual(s.actions, []);
   }
 });
+
+test('reuses a URL opened by another macOS application in Ego', async () => {
+  const s = setup();
+  s.create();
+  s.webNavigation.onBeforeNavigate.emit({ tabId: 3, frameId: 0, url });
+  await s.commit({ transitionType: 'start_page' });
+  assert.deepEqual(s.actions, [['activate', 1], ['close', 3]]);
+  assert.equal(s.old.active, true);
+});
+
+test('external links match the final URL after an HTTP redirect', async () => {
+  const s = setup();
+  s.create();
+  s.webNavigation.onBeforeNavigate.emit({ tabId: 3, frameId: 0, url: 'https://example.test/short' });
+  await s.commit({ transitionType: 'start_page', transitionQualifiers: ['server_redirect'] });
+  assert.deepEqual(s.actions, [['activate', 1], ['close', 3]]);
+});
+
+test('external opens still require a confirmed selection', async () => {
+  const s = setup();
+  s.tabs.update = async () => {};
+  s.create();
+  await s.commit({ transitionType: 'start_page' });
+  assert.equal(s.win.tabs.includes(s.fresh), true);
+  assert.equal(s.fresh.active, true);
+});
+
+test('external opens skip client redirects and history traversals', async () => {
+  for (const qualifier of ['client_redirect', 'forward_back']) {
+    const s = setup();
+    s.create();
+    await s.commit({ transitionType: 'start_page', transitionQualifiers: ['server_redirect', qualifier] });
+    assert.deepEqual(s.actions, []);
+  }
+});

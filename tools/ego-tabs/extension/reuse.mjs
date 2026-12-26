@@ -1,4 +1,6 @@
 const isBlank = url => !url || ['about:blank', 'chrome://newtab/', 'chrome://new-tab-page/'].includes(url);
+// Ego reports links opened by other macOS apps as start_page.
+const openTypes = new Set(['link', 'typed', 'auto_bookmark', 'generated', 'start_page']);
 const settle = () => new Promise(resolve => setTimeout(resolve, 100));
 
 function matches(tab, windowId, url) {
@@ -59,8 +61,10 @@ export function register(api, wait = settle) {
     if (!candidates.has(tabId) || isBlank(url)) return;
     const windowId = candidates.get(tabId);
     candidates.delete(tabId);
-    if (!/^https?:\/\//.test(url) || !['link', 'typed', 'auto_bookmark', 'generated'].includes(transitionType) ||
-        transitionQualifiers.some(q => ['forward_back', 'client_redirect', 'server_redirect'].includes(q))) return;
+    if (!/^https?:\/\//.test(url) || !openTypes.has(transitionType)) return;
+    if (transitionQualifiers.includes('forward_back') || transitionQualifiers.includes('client_redirect')) return;
+    // External short links can reach the matching URL through an HTTP redirect.
+    if (transitionQualifiers.includes('server_redirect') && transitionType !== 'start_page') return;
     return reuse(api, windowId, tabId, url, wait).catch(() => {
       // A closed tab, busy window or failed selection must never trigger a removal.
     });
