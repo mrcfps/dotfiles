@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { register } from './extension/reuse.mjs';
+
+const url = 'https://example.test/post?id=1#intro';
+function setup(wait = async () => {}) {
+  const event = () => ({ addListener(fn) { this.emit = fn; } });
+  const old = { id: 1, windowId: 9, url, active: false, status: 'complete' };
+  const other = { ...old, id: 2, url: url + '2' };
+  const fresh = { ...old, id: 3, active: true, status: 'loading' };
+  const win = { focused: true, type: 'normal', tabs: [old, other, fresh] };
+  const actions = [];
+  const tabs = {
+    onCreated: event(), onRemoved: event(), onDetached: event(), onActivated: event(),
+    async update(id, changes) {
+      actions.push(['activate', id]);
+      assert.deepEqual(changes, { active: true });
+      for (const tab of win.tabs) tab.active = tab.id === id;
+      tabs.onActivated.emit({ tabId: id, windowId: 9 });
+    },
+    async remove(id) {
+      actions.push(['close', id]);
+      win.tabs = win.tabs.filter(tab => tab.id !== id);
+    }
+  };
+  const webNavigation = { onCommitted: event(), onBeforeNavigate: event() };
+  register({ tabs, windows: { get: async () => structuredClone(win) }, webNavigation }, wait);
+  const create = () => tabs.onCreated.emit({ ...fresh, url: '', pendingUrl: fresh.url });
+  const commit = (overrides = {}) => webNavigation.onCommitted.emit({
+    tabId: fresh.id, frameId: 0, transitionType: 'link', transitionQualifiers: [],
+    url: fresh.url, ...overrides
+  });
+  return { win, tabs, webNavigation, old, fresh, other, actions, create, commit };
+}
+
+test('activates the original before removing the duplicate, only once', async () => {
+  const s = setup();
+  s.create();
+  await Promise.all([s.commit(), s.commit()]);
+  assert.deepEqual(s.actions, [['activate', 1], ['close', 3]]);
+  assert.equal(s.old.active, true);
+  assert.equal(s.win.tabs.includes(s.fresh), false);
+});
+
+for (const [reason, change] of Object.entries({
+  'activation rejected': () => { throw new Error('busy'); },
+  'activation silently ignored': s => { s.fresh.active = true; s.old.active = false; },
+  'user switched tabs': s => { s.old.active = false; s.other.active = true; },
+  'window lost focus': s => { s.win.focused = false; },
+  'old tab closed': s => s.win.tabs.shift(),
+  'old tab navigated': s => { s.old.url += '2'; },
+  'new tab navigating': s => { s.fresh.pendingUrl = url + '2'; },
+  'new tab pinned': s => { s.fresh.pinned = true; }
+})) {
+  test('keeps the new tab if ' + reason, async () => {
+    const s = setup();
+    const activate = s.tabs.update;
+    s.tabs.update = async (...args) => { await activate(...args); change(s); };
+    s.create();
+    await s.commit();
+    assert.deepEqual(s.actions, [['activate', 1]]);
+  });
+}
+
+for (const [reason, change] of Object.entries({
+  'background open': s => { s.fresh.active = false; },
+  'different fragment': s => { s.old.url += '2'; },
+  'different query': s => { s.old.url = url.replace('id=1', 'id=2'); },
+  'pending navigation': s => { s.old.pendingUrl = url + '2'; },
+  'another window': s => { s.old.windowId++; },
+  'inactive window': s => { s.win.focused = false; },
+  'intentional duplicate': s => s.webNavigation.onBeforeNavigate.emit({ frameId: 0, tabId: 3, url })
+})) {
+  test('ignores ' + reason, async () => {
+    const s = setup();
+    change(s);
+    s.create();
+    await s.commit();
+    assert.deepEqual(s.actions, []);
+  });
+}
+
+test('leaves existing tabs, form submissions and later navigation alone', async () => {
+  const s = setup();
+  await s.commit();
+  s.create();
+  await s.commit({ transitionType: 'form_submit' });
+  await s.commit();
+  assert.deepEqual(s.actions, []);
+});
+
+test('a blank new tab can navigate once, ignoring subframes', async () => {
+  const s = setup();
+  s.create();
+  await s.commit({ url: 'chrome://newtab/' });
+  await s.commit({ frameId: 1 });
+  await s.commit();
+  assert.deepEqual(s.actions, [['activate', 1], ['close', 3]]);
+});
+
+test('rapid opens keep the first duplicate when its activation is superseded', async () => {
+  let resume, activated;
+  const firstActivation = new Promise(resolve => { activated = resolve; });
+  const pause = new Promise(resolve => { resume = resolve; });
+  const s = setup(() => { activated(); return pause; });
+  s.create();
+  const first = s.commit();
+  await firstActivation;
+
+  const next = { ...s.fresh, active: true, id: 4, url: s.other.url };
+  s.old.active = false;
+  s.win.tabs.push(next);
+  s.tabs.onCreated.emit({ ...next, url: '' });
+  s.tabs.onActivated.emit({ tabId: 4, windowId: 9 });
+  const second = s.commit({ tabId: 4, url: next.url });
+  resume();
+  await Promise.all([first, second]);
+  assert.deepEqual(s.actions, [['activate', 1], ['activate', 2], ['close', 4]]);
+  assert.equal(s.other.active, true);
+  assert.equal(s.win.tabs.includes(s.fresh), true);
+});
+
+test('switching away before the first commit cancels reuse', async () => {
+  const s = setup();
+  s.create();
+  s.tabs.onActivated.emit({ windowId: 9, tabId: 2 });
+  s.tabs.onActivated.emit({ windowId: 9, tabId: 3 });
+  await s.commit();
+  assert.deepEqual(s.actions, []);
+});
+
+test('does not deduplicate redirect destinations or history traversals', async () => {
+  for (const qualifier of ['client_redirect', 'server_redirect', 'forward_back']) {
+    const s = setup();
+    s.create();
+    await s.commit({ transitionQualifiers: [qualifier] });
+    assert.deepEqual(s.actions, []);
+  }
+});
