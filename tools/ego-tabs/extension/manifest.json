@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Ego Tab Reuse",
-  "version": "1.0.1",
-  "description": "Switch to an exact URL match in the current window before closing a newly opened tab.",
+  "version": "1.1.0",
+  "description": "Switch to an exact match, close the duplicate and refresh the selected tab.",
   "permissions": ["tabs", "webNavigation"],
   "background": { "service_worker": "background.js", "type": "module" }
 }
